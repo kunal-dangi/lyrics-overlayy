@@ -85,7 +85,7 @@ function createWindow() {
   });
 
   win.setIgnoreMouseEvents(true); // click-through
-  if (process.platform === 'win32') {
+  if (process.platform === 'win32' || process.platform === 'linux') {
     // A toolbar window loses its z-order as soon as another app is focused. Keep the lyrics above
     // normal windows without taking focus, otherwise the process looks alive but is invisible.
     win.setAlwaysOnTop(true, 'screen-saver');
@@ -425,7 +425,8 @@ function createTray() {
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'build', 'icon.png')).resize({ width: 16, height: 16 }));
   tray.setToolTip('Lyrics Overlay');
   const items = [];
-  if (app.isPackaged) {
+  // Electron's login-item API does nothing on Linux, so don't offer a checkbox that can't work
+  if (app.isPackaged && process.platform !== 'linux') {
     items.push({
       label: 'Start at login',
       type: 'checkbox',
@@ -446,7 +447,7 @@ app.whenReady().then(() => {
   // installed app (.exe / .dmg): start at login; source installs use the macOS LaunchAgent instead
   // only on first run, so turning it off from the tray sticks
   const loginMarker = path.join(app.getPath('userData'), 'login-item-set');
-  if (app.isPackaged && !fs.existsSync(loginMarker)) {
+  if (app.isPackaged && process.platform !== 'linux' && !fs.existsSync(loginMarker)) {
     app.setLoginItemSettings({ openAtLogin: true });
     try { fs.writeFileSync(loginMarker, ''); } catch (e) { }
   }

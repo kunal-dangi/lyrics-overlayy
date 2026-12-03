@@ -1,13 +1,17 @@
 {
   "name": "lyric-overlay",
-  "version": "2.2.2",
+  "version": "2.3.0",
   "description": "Spotify Lyrics Overlay",
+  "homepage": "https://github.com/kunal-dangi/lyrics-overlayy",
+  "author": "Kunal Dangi",
+  "desktopName": "Lyrics Overlay",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "test": "node media.test.js",
     "dist": "electron-builder --mac dmg",
-    "dist:win": "electron-builder --win nsis --x64"
+    "dist:win": "electron-builder --win nsis --x64",
+    "dist:linux": "electron-builder --linux AppImage deb --x64"
   },
   "devDependencies": {
     "electron": "^28.3.3",
@@ -31,6 +35,16 @@
       "target": [
         "nsis"
       ]
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "AudioVideo;Music",
+      "maintainer": "Kunal Dangi <kunaldangi065@gmail.com>",
+      "syncDesktopName": true
     },
     "dmg": {
       "title": "Lyrics Overlay",

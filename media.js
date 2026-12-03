@@ -3,6 +3,7 @@
 // through its own AppleScript, which has the exact position and the artwork URL.
 // Windows: the system media sessions (GlobalSystemMediaTransportControls), read by one long-running
 // PowerShell process. Browsers publish what their tabs play to both of these.
+// Linux: MPRIS over D-Bus, read through playerctl. Spotify, browsers and most players publish to it.
 const { execFile, spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -291,12 +292,107 @@ async function winNowPlaying() {
   };
 }
 
+
+// --- Linux ------------------------------------------------------------------
+
+// MPRIS (the standard media interface on Linux desktops) through playerctl. Spotify's desktop
+// app, browsers (Chrome, Firefox, ...) and most players publish what they play to MPRIS, so this
+// one path covers Spotify, YouTube tabs and local players alike. playerctl is one small package:
+// sudo apt install playerctl
+
+// one call: name, state, position (us), length (us), title, artist, artwork URL, tab-separated
+const PLAYERCTL_FORMAT = '{{playerName}}\t{{status}}\t{{position}}\t{{mpris:length}}\t{{title}}\t{{artist}}\t{{mpris:artUrl}}';
+
+let playerctlMissing = false;
+let playerctlWarned = false;
+
+function playerctl(args) {
+  return new Promise((resolve, reject) => {
+    execFile('playerctl', args, { timeout: 3000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
+      if (err) {
+        if (err.code === 'ENOENT') playerctlMissing = true;
+        return reject(err);
+      }
+      resolve(stdout.trim());
+    });
+  });
+}
+
+// one tab-separated line of PLAYERCTL_FORMAT output -> a metadata object, or null if no title
+function parsePlayerctlMeta(line) {
+  const [playerName, status, positionUs, lengthUs, title, artist, artUrl] = String(line).split('\t');
+  if (!title) return null;
+  return {
+    playerName: playerName || '',
+    status: status || '',
+    positionUs: parseInt(positionUs, 10) || 0,
+    lengthUs: parseInt(lengthUs, 10) || 0,
+    title,
+    artist: artist || '',
+    artUrl: artUrl || '',
+  };
+}
+
+// MPRIS artwork is often a local file:// path (Spotify sends https). The palette code only
+// accepts https:// and data:, so read local files into a data URL.
+function linuxArtwork(url) {
+  if (!url || !url.startsWith('file://')) return url || '';
+  try {
+    const file = decodeURIComponent(new URL(url).pathname);
+    if (fs.statSync(file).size > 8 * 1024 * 1024) return '';
+    const mime = path.extname(file).toLowerCase() === '.png' ? 'image/png' : 'image/jpeg';
+    return 'data:' + mime + ';base64,' + fs.readFileSync(file).toString('base64');
+  } catch (e) {
+    return '';
+  }
+}
+
+async function linuxNowPlaying() {
+  if (playerctlMissing) throw new Error('not playing');
+  let playersOut;
+  try {
+    playersOut = await playerctl(['--no-messages', '-l']);
+  } catch (e) {
+    if (playerctlMissing && !playerctlWarned) {
+      playerctlWarned = true;
+      console.error('[media] playerctl is not installed. Install it with: sudo apt install playerctl');
+    }
+    throw new Error('not playing');
+  }
+  const players = playersOut.split('\n').map((s) => s.trim()).filter(Boolean);
+  // like Windows: the player actually playing wins over a paused one
+  let first = null;
+  for (const p of players) {
+    let metaOut;
+    try {
+      metaOut = await playerctl(['--player=' + p, '--no-messages', 'metadata', '--format', PLAYERCTL_FORMAT]);
+    } catch (e) { continue; }
+    const meta = parsePlayerctlMeta(metaOut);
+    if (!meta) continue;
+    if (!first) first = meta;
+    if (meta.status === 'Playing') { first = meta; break; }
+  }
+  if (!first) throw new Error('not playing');
+  return {
+    app: first.playerName,
+    title: first.title,
+    artist: first.artist,
+    artwork: linuxArtwork(first.artUrl),
+    isPlaying: first.status === 'Playing',
+    position: first.positionUs / 1e6,
+    duration: first.lengthUs ? first.lengthUs / 1e6 : 0,
+  };
+}
+
 // --- Shared -----------------------------------------------------------------
 
 // { id, app, title, artist, artwork, isPlaying, position (s), duration (s, 0 = unknown) }
 async function getNowPlaying() {
-  if (process.platform !== 'darwin' && process.platform !== 'win32') throw new Error('Unsupported OS');
-  const m = process.platform === 'darwin' ? await macNowPlaying() : await winNowPlaying();
+  let m;
+  if (process.platform === 'darwin') m = await macNowPlaying();
+  else if (process.platform === 'win32') m = await winNowPlaying();
+  else if (process.platform === 'linux') m = await linuxNowPlaying();
+  else throw new Error('Unsupported OS');
   // a stable id per song (not per play), used for the lyrics cache and the saved sync offsets
   m.id = m.id || `${m.title}|${m.artist}`;
   return m;
@@ -307,4 +403,4 @@ function stopWatching() {
   if (winWatcher) winWatcher.kill();
 }
 
-module.exports = { getNowPlaying, looksLikeSong, trackCandidates, isMusicApp, stopWatching };
+module.exports = { getNowPlaying, looksLikeSong, trackCandidates, isMusicApp, stopWatching, parsePlayerctlMeta };

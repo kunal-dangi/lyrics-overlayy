@@ -1,6 +1,6 @@
 # Spotify Lyrics Overlay
 
-A sleek, transparent, always-on desktop lyrics overlay for **macOS** and **Windows**.
+A sleek, transparent, always-on desktop lyrics overlay for **macOS**, **Windows** and **Linux**.
 
 It watches whatever is playing — Spotify, Apple Music, or a song in any browser tab (YouTube, YouTube Music, SoundCloud, …) — skips films, shows and other videos, fetches synchronized line-by-line and word-by-word lyrics, and presents them in real-time with kinetic typography and dynamic color palettes extracted directly from album artwork. The overlay is click-through, non-focusable, and sits unobtrusively on your desktop so it never steals focus or blocks your workflow.
 
@@ -11,6 +11,7 @@ It watches whatever is playing — Spotify, Apple Music, or a song in any browse
 - **Cross-Platform Support**:
   - **macOS**: reads the system Now Playing info, so any app or browser works; Spotify uses its own AppleScript for exact timing. Runs at the desktop/wallpaper level behind all windows and icons.
   - **Windows**: reads the system media sessions (the ones the volume flyout shows) through PowerShell, so Spotify, browsers and other players all work, with real playback position.
+  - **Linux**: reads MPRIS (the standard desktop media interface) through `playerctl`, so the Spotify app, browser tabs (YouTube, YouTube Music, SoundCloud, ...) and most local players all work, with real playback position.
 - **Kinetic Typography & Dynamic Styling**:
   - Multiple styling presets (Editorial, Poster, Handwritten, Pop, Card, etc.).
   - Varied kinetic entrance animations (rise, climb, drop, slide, focus blur, letter tracking, 3D flip, wipe).
@@ -57,6 +58,7 @@ The overlay is click-through and stays off the taskbar and dock, so it's control
 1. **Media Polling**:
    - On **macOS**, the system Now Playing info is read every second (title, artist, artwork, position, duration); Spotify is asked directly through AppleScript.
    - On **Windows**, one long-running PowerShell process reads the system media sessions.
+   - On **Linux**, `playerctl` reads the MPRIS metadata of whichever player is active.
    - Films, shows and videos are skipped: anything over 15 minutes, without an artist, or titled like a trailer/episode/vlog, and in the end anything LRCLIB has no matching synced lyrics for.
 2. **Lyrics Lookup**:
    - Queries LRCLIB's API using intelligent query variations (clean title, first artist, combined search).
@@ -72,9 +74,13 @@ The overlay is click-through and stays off the taskbar and dock, so it's control
 
 ## 📦 Requirements
 
-- **macOS** (10.15+) or **Windows** (10/11)
+- **macOS** (10.15+) or **Windows** (10/11) or **Linux** (a desktop with MPRIS; tested target: Zorin OS 17, Ubuntu-based)
 - Something playing music: Spotify, Apple Music, or a browser tab (YouTube, YouTube Music, SoundCloud, …)
 - **Node.js** 18 or newer + `npm`
+- *(Linux only)*: **`playerctl`** for now-playing detection:
+  ```bash
+  sudo apt install playerctl
+  ```
 - *(Optional for developer fallback)*: **Python 3** with `syncedlyrics`
 
 ---
@@ -168,11 +174,26 @@ Build standalone installers using `electron-builder`:
   ```
   Generates a Windows `.exe` installer in `dist/`.
 
+- **Linux AppImage + .deb** (run on Linux):
+  ```bash
+  npm run dist:linux
+  ```
+  Generates an AppImage and a `.deb` in `dist/`. The `.deb` installs on Zorin OS with `sudo apt install ./dist/lyrics-overlay_*.deb`; the AppImage just needs `chmod +x`.
+
 > **Note for macOS users installing prebuilt DMGs:**
 > If macOS displays a *"file is damaged and cannot be opened"* error due to Gatekeeper not recognizing self-signed apps, run:
 > ```bash
 > xattr -cr /Applications/Lyrics\ Overlay.app
 > ```
+
+---
+
+## 🐧 Linux Notes
+
+- **Session**: works best on the default **Xorg** session ("Zorin Desktop on Xorg"). On Wayland the overlay may not stay transparent/click-through and the sync-nudge shortcuts may not register — pick the Xorg session at the login screen if you hit that.
+- **Tray icon**: needs AppIndicator support. Zorin OS ships with it; on plain GNOME install the *AppIndicator / KStatusNotifierItem* extension if the icon doesn't appear.
+- **Start at login**: the tray checkbox is macOS/Windows only (Electron has no Linux login-item API). On Zorin, add the app under *Settings → Startup Applications* instead.
+- Requires `playerctl` (`sudo apt install playerctl`) — without it the overlay simply stays hidden and logs a hint.
 
 ---
 

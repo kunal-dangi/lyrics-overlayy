@@ -1,0 +1,318 @@
+From 4b34e4740ef45609ed589580d2f8d23d4d7122a4 Mon Sep 17 00:00:00 2001
+From: Kunal Dangi <kunaldangi065@gmail.com>
+Date: Thu, 3 Dec 2026 20:56:49 +0530
+Subject: [PATCH] Add Linux support (MPRIS via playerctl, Zorin OS)
+
+---
+ README.md     |  25 ++++++++++++-
+ main.js       |   7 ++--
+ media.js      | 102 ++++++++++++++++++++++++++++++++++++++++++++++++--
+ media.test.js |  14 ++++++-
+ package.json  |  18 ++++++++-
+ 5 files changed, 155 insertions(+), 11 deletions(-)
+
+diff --git a/README.md b/README.md
+index 4c6697b..b657050 100644
+--- a/README.md
++++ b/README.md
+@@ -1,6 +1,6 @@
+ # Spotify Lyrics Overlay
+ 
+-A sleek, transparent, always-on desktop lyrics overlay for **macOS** and **Windows**.
++A sleek, transparent, always-on desktop lyrics overlay for **macOS**, **Windows** and **Linux**.
+ 
+ It watches whatever is playing — Spotify, Apple Music, or a song in any browser tab (YouTube, YouTube Music, SoundCloud, …) — skips films, shows and other videos, fetches synchronized line-by-line and word-by-word lyrics, and presents them in real-time with kinetic typography and dynamic color palettes extracted directly from album artwork. The overlay is click-through, non-focusable, and sits unobtrusively on your desktop so it never steals focus or blocks your workflow.
+ 
+@@ -11,6 +11,7 @@ It watches whatever is playing — Spotify, Apple Music, or a song in any browse
+ - **Cross-Platform Support**:
+   - **macOS**: reads the system Now Playing info, so any app or browser works; Spotify uses its own AppleScript for exact timing. Runs at the desktop/wallpaper level behind all windows and icons.
+   - **Windows**: reads the system media sessions (the ones the volume flyout shows) through PowerShell, so Spotify, browsers and other players all work, with real playback position.
++  - **Linux**: reads MPRIS (the standard desktop media interface) through `playerctl`, so the Spotify app, browser tabs (YouTube, YouTube Music, SoundCloud, ...) and most local players all work, with real playback position.
+ - **Kinetic Typography & Dynamic Styling**:
+   - Multiple styling presets (Editorial, Poster, Handwritten, Pop, Card, etc.).
+   - Varied kinetic entrance animations (rise, climb, drop, slide, focus blur, letter tracking, 3D flip, wipe).
+@@ -57,6 +58,7 @@ The overlay is click-through and stays off the taskbar and dock, so it's control
+ 1. **Media Polling**:
+    - On **macOS**, the system Now Playing info is read every second (title, artist, artwork, position, duration); Spotify is asked directly through AppleScript.
+    - On **Windows**, one long-running PowerShell process reads the system media sessions.
++   - On **Linux**, `playerctl` reads the MPRIS metadata of whichever player is active.
+    - Films, shows and videos are skipped: anything over 15 minutes, without an artist, or titled like a trailer/episode/vlog, and in the end anything LRCLIB has no matching synced lyrics for.
+ 2. **Lyrics Lookup**:
+    - Queries LRCLIB's API using intelligent query variations (clean title, first artist, combined search).
+@@ -72,9 +74,13 @@ The overlay is click-through and stays off the taskbar and dock, so it's control
+ 
+ ## 📦 Requirements
+ 
+-- **macOS** (10.15+) or **Windows** (10/11)
++- **macOS** (10.15+) or **Windows** (10/11) or **Linux** (a desktop with MPRIS; tested target: Zorin OS 17, Ubuntu-based)
+ - Something playing music: Spotify, Apple Music, or a browser tab (YouTube, YouTube Music, SoundCloud, …)
+ - **Node.js** 18 or newer + `npm`
++- *(Linux only)*: **`playerctl`** for now-playing detection:
++  ```bash
++  sudo apt install playerctl
++  ```
+ - *(Optional for developer fallback)*: **Python 3** with `syncedlyrics`
+ 
+ ---
+@@ -168,6 +174,12 @@ Build standalone installers using `electron-builder`:
+   ```
+   Generates a Windows `.exe` installer in `dist/`.
+ 
++- **Linux AppImage + .deb** (run on Linux):
++  ```bash
++  npm run dist:linux
++  ```
++  Generates an AppImage and a `.deb` in `dist/`. The `.deb` installs on Zorin OS with `sudo apt install ./dist/lyrics-overlay_*.deb`; the AppImage just needs `chmod +x`.
++
+ > **Note for macOS users installing prebuilt DMGs:**
+ > If macOS displays a *"file is damaged and cannot be opened"* error due to Gatekeeper not recognizing self-signed apps, run:
+ > ```bash
+@@ -176,6 +188,15 @@ Build standalone installers using `electron-builder`:
+ 
+ ---
+ 
++## 🐧 Linux Notes
++
++- **Session**: works best on the default **Xorg** session ("Zorin Desktop on Xorg"). On Wayland the overlay may not stay transparent/click-through and the sync-nudge shortcuts may not register — pick the Xorg session at the login screen if you hit that.
++- **Tray icon**: needs AppIndicator support. Zorin OS ships with it; on plain GNOME install the *AppIndicator / KStatusNotifierItem* extension if the icon doesn't appear.
++- **Start at login**: the tray checkbox is macOS/Windows only (Electron has no Linux login-item API). On Zorin, add the app under *Settings → Startup Applications* instead.
++- Requires `playerctl` (`sudo apt install playerctl`) — without it the overlay simply stays hidden and logs a hint.
++
++---
++
+ ## ⚙️ Configuration
+ 
+ | Setting | Location | Description / Default |
+diff --git a/main.js b/main.js
+index c1929fc..fc66e60 100644
+--- a/main.js
++++ b/main.js
+@@ -85,7 +85,7 @@ function createWindow() {
+   });
+ 
+   win.setIgnoreMouseEvents(true); // click-through
+-  if (process.platform === 'win32') {
++  if (process.platform === 'win32' || process.platform === 'linux') {
+     // A toolbar window loses its z-order as soon as another app is focused. Keep the lyrics above
+     // normal windows without taking focus, otherwise the process looks alive but is invisible.
+     win.setAlwaysOnTop(true, 'screen-saver');
+@@ -425,7 +425,8 @@ function createTray() {
+   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'build', 'icon.png')).resize({ width: 16, height: 16 }));
+   tray.setToolTip('Lyrics Overlay');
+   const items = [];
+-  if (app.isPackaged) {
++  // Electron's login-item API does nothing on Linux, so don't offer a checkbox that can't work
++  if (app.isPackaged && process.platform !== 'linux') {
+     items.push({
+       label: 'Start at login',
+       type: 'checkbox',
+@@ -446,7 +447,7 @@ app.whenReady().then(() => {
+   // installed app (.exe / .dmg): start at login; source installs use the macOS LaunchAgent instead
+   // only on first run, so turning it off from the tray sticks
+   const loginMarker = path.join(app.getPath('userData'), 'login-item-set');
+-  if (app.isPackaged && !fs.existsSync(loginMarker)) {
++  if (app.isPackaged && process.platform !== 'linux' && !fs.existsSync(loginMarker)) {
+     app.setLoginItemSettings({ openAtLogin: true });
+     try { fs.writeFileSync(loginMarker, ''); } catch (e) { }
+   }
+diff --git a/media.js b/media.js
+index db97c59..1c38705 100644
+--- a/media.js
++++ b/media.js
+@@ -3,6 +3,7 @@
+ // through its own AppleScript, which has the exact position and the artwork URL.
+ // Windows: the system media sessions (GlobalSystemMediaTransportControls), read by one long-running
+ // PowerShell process. Browsers publish what their tabs play to both of these.
++// Linux: MPRIS over D-Bus, read through playerctl. Spotify, browsers and most players publish to it.
+ const { execFile, spawn } = require('child_process');
+ const fs = require('fs');
+ const os = require('os');
+@@ -291,12 +292,107 @@ async function winNowPlaying() {
+   };
+ }
+ 
++
++// --- Linux ------------------------------------------------------------------
++
++// MPRIS (the standard media interface on Linux desktops) through playerctl. Spotify's desktop
++// app, browsers (Chrome, Firefox, ...) and most players publish what they play to MPRIS, so this
++// one path covers Spotify, YouTube tabs and local players alike. playerctl is one small package:
++// sudo apt install playerctl
++
++// one call: name, state, position (us), length (us), title, artist, artwork URL, tab-separated
++const PLAYERCTL_FORMAT = '{{playerName}}\t{{status}}\t{{position}}\t{{mpris:length}}\t{{title}}\t{{artist}}\t{{mpris:artUrl}}';
++
++let playerctlMissing = false;
++let playerctlWarned = false;
++
++function playerctl(args) {
++  return new Promise((resolve, reject) => {
++    execFile('playerctl', args, { timeout: 3000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
++      if (err) {
++        if (err.code === 'ENOENT') playerctlMissing = true;
++        return reject(err);
++      }
++      resolve(stdout.trim());
++    });
++  });
++}
++
++// one tab-separated line of PLAYERCTL_FORMAT output -> a metadata object, or null if no title
++function parsePlayerctlMeta(line) {
++  const [playerName, status, positionUs, lengthUs, title, artist, artUrl] = String(line).split('\t');
++  if (!title) return null;
++  return {
++    playerName: playerName || '',
++    status: status || '',
++    positionUs: parseInt(positionUs, 10) || 0,
++    lengthUs: parseInt(lengthUs, 10) || 0,
++    title,
++    artist: artist || '',
++    artUrl: artUrl || '',
++  };
++}
++
++// MPRIS artwork is often a local file:// path (Spotify sends https). The palette code only
++// accepts https:// and data:, so read local files into a data URL.
++function linuxArtwork(url) {
++  if (!url || !url.startsWith('file://')) return url || '';
++  try {
++    const file = decodeURIComponent(new URL(url).pathname);
++    if (fs.statSync(file).size > 8 * 1024 * 1024) return '';
++    const mime = path.extname(file).toLowerCase() === '.png' ? 'image/png' : 'image/jpeg';
++    return 'data:' + mime + ';base64,' + fs.readFileSync(file).toString('base64');
++  } catch (e) {
++    return '';
++  }
++}
++
++async function linuxNowPlaying() {
++  if (playerctlMissing) throw new Error('not playing');
++  let playersOut;
++  try {
++    playersOut = await playerctl(['--no-messages', '-l']);
++  } catch (e) {
++    if (playerctlMissing && !playerctlWarned) {
++      playerctlWarned = true;
++      console.error('[media] playerctl is not installed. Install it with: sudo apt install playerctl');
++    }
++    throw new Error('not playing');
++  }
++  const players = playersOut.split('\n').map((s) => s.trim()).filter(Boolean);
++  // like Windows: the player actually playing wins over a paused one
++  let first = null;
++  for (const p of players) {
++    let metaOut;
++    try {
++      metaOut = await playerctl(['--player=' + p, '--no-messages', 'metadata', '--format', PLAYERCTL_FORMAT]);
++    } catch (e) { continue; }
++    const meta = parsePlayerctlMeta(metaOut);
++    if (!meta) continue;
++    if (!first) first = meta;
++    if (meta.status === 'Playing') { first = meta; break; }
++  }
++  if (!first) throw new Error('not playing');
++  return {
++    app: first.playerName,
++    title: first.title,
++    artist: first.artist,
++    artwork: linuxArtwork(first.artUrl),
++    isPlaying: first.status === 'Playing',
++    position: first.positionUs / 1e6,
++    duration: first.lengthUs ? first.lengthUs / 1e6 : 0,
++  };
++}
++
+ // --- Shared -----------------------------------------------------------------
+ 
+ // { id, app, title, artist, artwork, isPlaying, position (s), duration (s, 0 = unknown) }
+ async function getNowPlaying() {
+-  if (process.platform !== 'darwin' && process.platform !== 'win32') throw new Error('Unsupported OS');
+-  const m = process.platform === 'darwin' ? await macNowPlaying() : await winNowPlaying();
++  let m;
++  if (process.platform === 'darwin') m = await macNowPlaying();
++  else if (process.platform === 'win32') m = await winNowPlaying();
++  else if (process.platform === 'linux') m = await linuxNowPlaying();
++  else throw new Error('Unsupported OS');
+   // a stable id per song (not per play), used for the lyrics cache and the saved sync offsets
+   m.id = m.id || `${m.title}|${m.artist}`;
+   return m;
+@@ -307,4 +403,4 @@ function stopWatching() {
+   if (winWatcher) winWatcher.kill();
+ }
+ 
+-module.exports = { getNowPlaying, looksLikeSong, trackCandidates, isMusicApp, stopWatching };
++module.exports = { getNowPlaying, looksLikeSong, trackCandidates, isMusicApp, stopWatching, parsePlayerctlMeta };
+diff --git a/media.test.js b/media.test.js
+index cbac271..8a89ab3 100644
+--- a/media.test.js
++++ b/media.test.js
+@@ -1,6 +1,6 @@
+ // node media.test.js — checks the song filter and the artist/song guesses
+ const assert = require('assert');
+-const { looksLikeSong, trackCandidates } = require('./media');
++const { looksLikeSong, trackCandidates, parsePlayerctlMeta } = require('./media');
+ 
+ // songs
+ assert(looksLikeSong({ app: 'com.spotify.client', title: 'BbY WOW', artist: 'KAROL G', duration: 225 }));
+@@ -28,4 +28,16 @@ assert.deepStrictEqual(trackCandidates({ app: 'com.google.Chrome', title: 'Ariji
+   [{ artist: 'Arijit Singh', name: 'Kesariya' }]);
+ assert.deepStrictEqual(trackCandidates({ app: 'com.apple.Safari', title: 'A Unique Song | YouTube', artist: '' }),
+   [{ artist: '', name: 'A Unique Song' }]);
++// Linux playerctl metadata parsing
++assert.deepStrictEqual(parsePlayerctlMeta('spotify\tPlaying\t81234000\t225000000\tKesariya\tArijit Singh\thttps://i.scdn.co/image/abc'),
++  { playerName: 'spotify', status: 'Playing', positionUs: 81234000, lengthUs: 225000000, title: 'Kesariya', artist: 'Arijit Singh', artUrl: 'https://i.scdn.co/image/abc' });
++// paused browser tab with a " - " title
++assert.deepStrictEqual(parsePlayerctlMeta('firefox\tPaused\t0\t342000000\tGood News\tMac Miller\tfile:///tmp/cover.png'),
++  { playerName: 'firefox', status: 'Paused', positionUs: 0, lengthUs: 342000000, title: 'Good News', artist: 'Mac Miller', artUrl: 'file:///tmp/cover.png' });
++// missing artist/artwork and no duration
++assert.deepStrictEqual(parsePlayerctlMeta('chromium\tPlaying\t5000000\t\tSome Title\t\t'),
++  { playerName: 'chromium', status: 'Playing', positionUs: 5000000, lengthUs: 0, title: 'Some Title', artist: '', artUrl: '' });
++// no title -> nothing to show
++assert.strictEqual(parsePlayerctlMeta('vlc\tStopped\t0\t0\t\t\t'), null);
++assert.strictEqual(parsePlayerctlMeta(''), null);
+ console.log('media ok');
+diff --git a/package.json b/package.json
+index 13b35fe..ccff148 100644
+--- a/package.json
++++ b/package.json
+@@ -1,13 +1,17 @@
+ {
+   "name": "lyric-overlay",
+-  "version": "2.2.2",
++  "version": "2.3.0",
+   "description": "Spotify Lyrics Overlay",
++  "homepage": "https://github.com/kunal-dangi/lyrics-overlayy",
++  "author": "Kunal Dangi",
++  "desktopName": "Lyrics Overlay",
+   "main": "main.js",
+   "scripts": {
+     "start": "electron .",
+     "test": "node media.test.js",
+     "dist": "electron-builder --mac dmg",
+-    "dist:win": "electron-builder --win nsis --x64"
++    "dist:win": "electron-builder --win nsis --x64",
++    "dist:linux": "electron-builder --linux AppImage deb --x64"
+   },
+   "devDependencies": {
+     "electron": "^28.3.3",
+@@ -32,6 +36,16 @@
+         "nsis"
+       ]
+     },
++    "linux": {
++      "icon": "build/icon.png",
++      "target": [
++        "AppImage",
++        "deb"
++      ],
++      "category": "AudioVideo;Music",
++      "maintainer": "Kunal Dangi <kunaldangi065@gmail.com>",
++      "syncDesktopName": true
++    },
+     "dmg": {
+       "title": "Lyrics Overlay",
+       "iconSize": 100
+-- 
+2.34.1
+

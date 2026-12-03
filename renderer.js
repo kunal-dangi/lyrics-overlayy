@@ -71,7 +71,7 @@ window.kaset.onOffset((v) => {
 // --- Random look per song: pickStyle() runs when a new song's lyrics arrive ------
 
 const STYLES = ['boxed', 'outline', 'marker', 'underline', 'typewriter', 'karaoke',
-                'editorial', 'poster', 'handwritten', 'pop'];
+                'editorial', 'poster', 'handwritten', 'pop', 'folio', 'velvet', 'cutline'];
 const FORCE_STYLE = null; // set e.g. 'karaoke' while tuning one look
 const FLOW_STYLES = new Set(['typewriter', 'karaoke']); // normal wrapping text, not one word per row
 let currentStyle = 'boxed';
